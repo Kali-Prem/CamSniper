@@ -137,11 +137,21 @@ def main():
     else:
         print("[*] CamSniper Monitor - Watching for captures...")
 
+    # Track seen lines using a state file to avoid re-displaying old captures
+    STATE_FILE = LOG_FILE.parent / ".monitor_state"
+    
     seen_lines = 0
-    # First, replay existing log
+    if STATE_FILE.exists():
+        try:
+            seen_lines = int(STATE_FILE.read_text().strip())
+        except Exception:
+            seen_lines = 0
+
+    # First, replay only new/uncaptured log entries
+    lines = []
     if LOG_FILE.exists():
         lines = LOG_FILE.read_text().splitlines()
-        for line in lines:
+        for line in lines[seen_lines:]:
             line = line.strip()
             if line:
                 try:
@@ -152,7 +162,12 @@ def main():
                         display_event_plain(ev)
                 except Exception:
                     pass
-        seen_lines = len(lines)
+    # Update state file with current line count
+    if LOG_FILE.exists():
+        STATE_FILE.write_text(str(len(lines)))
+    else:
+        if not STATE_FILE.exists():
+            STATE_FILE.write_text("0")
 
     # Then tail new events
     while True:
@@ -174,6 +189,8 @@ def main():
                     except Exception:
                         pass
             seen_lines = len(lines)
+            # Update state file to track what's been shown
+            STATE_FILE.write_text(str(seen_lines))
 
 
 if __name__ == "__main__":

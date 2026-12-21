@@ -4,9 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>CamSniper Dashboard</title>
-<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js" async onload="if(window.initSocket)window.initSocket()"></script>
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
   * { margin:0; padding:0; box-sizing:border-box; }
   :root {
     --bg: #0a0e1a; --surface: #111827; --surface2: #1f2937;
@@ -14,7 +13,7 @@
     --green: #22c55e; --yellow: #f59e0b; --red: #ef4444;
     --text: #f9fafb; --text2: rgba(255,255,255,0.5);
   }
-  body { font-family:'Inter',sans-serif; background:var(--bg); color:var(--text); min-height:100vh; }
+  body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Inter,sans-serif; background:var(--bg); color:var(--text); min-height:100vh; }
 
   /* Sidebar nav */
   .layout { display:flex; height:100vh; overflow:hidden; }
@@ -376,7 +375,6 @@
 </div>
 
 <script>
-const socket = io('/dashboard');
 let allEvents = [], allPhotos = [], allLocations = [], allSessions = [];
 let stats = {connections:0, photos:0, locations:0, devices:0};
 
@@ -392,14 +390,29 @@ function showTab(name) {
   if(name==='sessions') loadSessions();
 }
 
-// Load existing events
+// Load existing events (capped to latest 100 for instant load)
 async function loadEvents() {
   try {
-    const r = await fetch('/api/events');
+    const r = await fetch('/api/events?limit=100');
     const events = await r.json();
-    events.forEach(ev => addEvent(ev, false));
+    const fragment = document.createDocumentFragment();
+    const feed = document.getElementById('eventFeed');
+    if (events.length) {
+      const empty = feed.querySelector('.empty-state');
+      if (empty) empty.remove();
+    }
+    events.forEach(ev => {
+      const el = buildEventElement(ev, false);
+      if (el) fragment.insertBefore(el, fragment.firstChild);
+    });
+    feed.insertBefore(fragment, feed.firstChild);
     updateStats();
-  } catch(e){}
+    renderLocations();
+    const cnt = document.getElementById('evtBadge');
+    cnt.textContent = allEvents.length;
+    document.getElementById('evtCount').textContent = allEvents.length + ' events';
+    document.getElementById('photoBadge').textContent = stats.photos;
+  } catch(e) { console.error('loadEvents error:', e); }
 }
 
 async function loadPhotos() {
@@ -407,7 +420,7 @@ async function loadPhotos() {
     const r = await fetch('/api/photos');
     allPhotos = await r.json();
     renderPhotos();
-  } catch(e){}
+  } catch(e) { console.error('loadPhotos error:', e); }
 }
 
 async function loadSessions() {
@@ -415,7 +428,7 @@ async function loadSessions() {
     const r = await fetch('/api/sessions');
     allSessions = await r.json();
     renderSessions();
-  } catch(e){}
+  } catch(e) { console.error('loadSessions error:', e); }
 }
 
 function renderLocations() {
@@ -435,16 +448,6 @@ function renderLocations() {
     const dist = loc.distance_km ? ` · ${loc.distance_km}km from IP` : '';
     return `
       <div class="event-item${verified ? '' : ' suspicious-event'}">
-async function loadEvents() {
-  try {
-    const r = await fetch('/api/events');
-    let events = await r.json();
-    // Limit initial event load to 50 events for performance
-    events = events.slice(-50);
-    events.forEach(ev => addEvent(ev, false));
-    updateStats();
-  } catch(e){}
-}
         <div class="event-icon location">${verified ? '📍' : '⚠️'}</div>
         <div class="event-content">
           <div class="event-title">${verified ? 'GPS Location' : '⚠️ Suspicious Location'} — ${ts}</div>
@@ -458,13 +461,8 @@ async function loadEvents() {
   }).join('');
 }
 
-function addEvent(ev, animate=true) {
+function buildEventElement(ev, animate=true) {
   allEvents.push(ev);
-  const feed = document.getElementById('eventFeed');
-  // Remove empty state
-  const empty = feed.querySelector('.empty-state');
-  if(empty) empty.remove();
-
   const el = document.createElement('div');
   el.className = 'event-item';
   if(!animate) el.style.animation = 'none';
@@ -484,7 +482,6 @@ function addEvent(ev, animate=true) {
     title = `Photo captured — ${ev.camera_facing||'front'} camera`;
     detail = `File: ${ev.filename||'?'} · Session: ${(ev.session_id||'').substring(0,16)}`;
     stats.photos++;
-    document.getElementById('photoBadge').textContent = stats.photos;
   } else if(ev.type==='location'){
     iconClass='location'; iconEmoji='📍';
     const verified = ev.location_verified !== false;
@@ -494,11 +491,10 @@ function addEvent(ev, animate=true) {
     const verifyBadge = verified
       ? `<span class="verify-ok">✓ Verified</span>`
       : `<span class="verify-fake">✗ ${suspicion.replace('_', ' ').toUpperCase()}</span>`;
-    const dist = ev.distance_km ? ` · ${ev.distance_km}km from IP` : '';
+    const dist = locDistanceText(ev);
     detail = `Lat: ${ev.latitude} · Lon: ${ev.longitude} · Accuracy: ${ev.accuracy}m · Source: ${ev.source||'gps'}${dist}${mapLink} ${verifyBadge}`;
     stats.locations++;
     allLocations.push(ev);
-    renderLocations();
   } else if(ev.type==='device_info'){
     iconClass='device'; iconEmoji='🖥️';
     title = 'Device fingerprint captured';
@@ -515,7 +511,22 @@ function addEvent(ev, animate=true) {
     </div>
     <div class="event-time">${ts}</div>
   `;
+  return el;
+}
+
+function locDistanceText(ev) {
+  return ev.distance_km ? ` · ${ev.distance_km}km from IP` : '';
+}
+
+function addEvent(ev, animate=true) {
+  const feed = document.getElementById('eventFeed');
+  const empty = feed.querySelector('.empty-state');
+  if(empty) empty.remove();
+
+  const el = buildEventElement(ev, animate);
   feed.insertBefore(el, feed.firstChild);
+  if(ev.type==='photo') document.getElementById('photoBadge').textContent = stats.photos;
+  if(ev.type==='location') renderLocations();
   updateStats();
   const cnt = document.getElementById('evtBadge');
   cnt.textContent = allEvents.length;
@@ -590,15 +601,22 @@ function clearAll() {
   document.getElementById('evtCount').textContent='0 events';
 }
 
-// Real-time updates via SocketIO
-socket.on('new_event', ev => {
-  addEvent(ev, true);
-  if(ev.type==='photo') loadPhotos();
-});
+// Real-time updates via SocketIO (non-blocking)
+let socketInitialized = false;
+window.initSocket = function() {
+  if (socketInitialized || typeof io === 'undefined') return;
+  socketInitialized = true;
+  const socket = io('/dashboard');
+  socket.on('new_event', ev => {
+    addEvent(ev, true);
+    if(ev.type==='photo') loadPhotos();
+  });
+};
 
-// Initial load
+// Fetch initial data immediately without waiting for external scripts
 loadEvents();
 loadPhotos();
+if (typeof io !== 'undefined') window.initSocket();
 </script>
 </body>
 </html>

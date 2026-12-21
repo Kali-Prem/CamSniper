@@ -79,13 +79,161 @@ select_template() {
     fi
 }
 
+detect_platform() {
+    local os_raw arch_raw
+    os_raw="$(uname -s)"
+    arch_raw="$(uname -m)"
+
+    case "$os_raw" in
+        Linux*)  DETECTED_OS="linux" ;;
+        Darwin*) DETECTED_OS="darwin" ;;
+        *)
+            echo -e "${RED}[✗] Unsupported OS for auto-install: $os_raw${RESET}"
+            return 1
+            ;;
+    esac
+
+    case "$arch_raw" in
+        x86_64|amd64)     DETECTED_ARCH="amd64" ;;
+        aarch64|arm64)    DETECTED_ARCH="arm64" ;;
+        armv7l|armhf|arm) DETECTED_ARCH="arm" ;;
+        i386|i686)        DETECTED_ARCH="386" ;;
+        *)
+            echo -e "${RED}[✗] Unsupported architecture for auto-install: $arch_raw${RESET}"
+            return 1
+            ;;
+    esac
+    return 0
+}
+
+download_file() {
+    local url="$1" dest="$2"
+    if command -v curl &>/dev/null; then
+        curl -fsSL "$url" -o "$dest" && return 0
+    elif command -v wget &>/dev/null; then
+        wget -qO "$dest" "$url" && return 0
+    else
+        echo -e "${RED}[✗] Neither curl nor wget is installed. Cannot download.${RESET}"
+        return 1
+    fi
+    echo -e "${RED}[✗] Failed to download from $url${RESET}"
+    return 1
+}
+
+install_binary() {
+    local src="$1" name="$2" install_dir
+    chmod +x "$src"
+
+    if [ -w "/usr/local/bin" ]; then
+        mv "$src" "/usr/local/bin/$name"
+        install_dir="/usr/local/bin"
+    elif command -v sudo &>/dev/null && sudo mv "$src" "/usr/local/bin/$name" 2>/dev/null; then
+        install_dir="/usr/local/bin"
+    else
+        install_dir="$HOME/.local/bin"
+        mkdir -p "$install_dir"
+        mv "$src" "$install_dir/$name"
+        export PATH="$install_dir:$PATH"
+    fi
+
+    if command -v "$name" &>/dev/null; then
+        echo -e "${GREEN}[✓] $name installed successfully at ${install_dir}/$name${RESET}"
+        return 0
+    fi
+    echo -e "${RED}[✗] $name installation failed.${RESET}"
+    return 1
+}
+
+install_ngrok() {
+    echo -e "${YELLOW}[!] ngrok not found. Starting automatic ngrok installer...${RESET}"
+    detect_platform || return 1
+
+    local ext url tmp_dir
+    [ "$DETECTED_OS" = "darwin" ] && ext="zip" || ext="tgz"
+    url="https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-${DETECTED_OS}-${DETECTED_ARCH}.${ext}"
+    tmp_dir="$(mktemp -d)"
+
+    echo -e "${CYAN}[*] Downloading ngrok ($DETECTED_OS/$DETECTED_ARCH)...${RESET}"
+    if ! download_file "$url" "$tmp_dir/ngrok.$ext"; then
+        rm -rf "$tmp_dir"
+        return 1
+    fi
+
+    echo -e "${CYAN}[*] Extracting ngrok...${RESET}"
+    if [ "$ext" = "tgz" ]; then
+        if ! tar -xzf "$tmp_dir/ngrok.$ext" -C "$tmp_dir"; then
+            echo -e "${RED}[✗] Failed to extract ngrok archive.${RESET}"
+            rm -rf "$tmp_dir"
+            return 1
+        fi
+    else
+        if ! command -v unzip &>/dev/null || ! unzip -qo "$tmp_dir/ngrok.$ext" -d "$tmp_dir"; then
+            echo -e "${RED}[✗] Failed to extract ngrok zip (ensure unzip is installed).${RESET}"
+            rm -rf "$tmp_dir"
+            return 1
+        fi
+    fi
+
+    install_binary "$tmp_dir/ngrok" "ngrok"
+    local rc=$?
+    rm -rf "$tmp_dir"
+    return $rc
+}
+
+install_cloudflared() {
+    echo -e "${YELLOW}[!] cloudflared not found. Starting automatic cloudflared installer...${RESET}"
+    detect_platform || return 1
+
+    local url tmp_dir
+    tmp_dir="$(mktemp -d)"
+
+    if [ "$DETECTED_OS" = "darwin" ]; then
+        url="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-${DETECTED_ARCH}.tgz"
+        echo -e "${CYAN}[*] Downloading cloudflared ($DETECTED_OS/$DETECTED_ARCH)...${RESET}"
+        if ! download_file "$url" "$tmp_dir/cloudflared.tgz" || ! tar -xzf "$tmp_dir/cloudflared.tgz" -C "$tmp_dir"; then
+            echo -e "${RED}[✗] Failed to download/extract cloudflared.${RESET}"
+            rm -rf "$tmp_dir"
+            return 1
+        fi
+    else
+        url="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${DETECTED_ARCH}"
+        echo -e "${CYAN}[*] Downloading cloudflared ($DETECTED_OS/$DETECTED_ARCH)...${RESET}"
+        if ! download_file "$url" "$tmp_dir/cloudflared"; then
+            rm -rf "$tmp_dir"
+            return 1
+        fi
+    fi
+
+    install_binary "$tmp_dir/cloudflared" "cloudflared"
+    local rc=$?
+    rm -rf "$tmp_dir"
+    return $rc
+}
+
+has_ngrok_authtoken() {
+    [ -n "${NGROK_AUTHTOKEN:-}" ] && return 0
+    local cfg
+    for cfg in "${XDG_CONFIG_HOME:-$HOME/.config}/ngrok/ngrok.yml" "$HOME/.config/ngrok/ngrok.yml" "$HOME/Library/Application Support/ngrok/ngrok.yml" "$HOME/.ngrok2/ngrok.yml"; do
+        if [ -f "$cfg" ] && grep -qE '^\s*authtoken:\s*\S+' "$cfg" 2>/dev/null; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 start_ngrok() {
-    command -v ngrok &>/dev/null || { echo -e "${RED}[✗] ngrok not found${RESET}"; echo -e "${YELLOW}[!] Install ngrok from: https://ngrok.com/download${RESET}"; TUNNEL_URL="http://localhost:$PORT"; return; }
+    if ! command -v ngrok &>/dev/null; then
+        install_ngrok || {
+            echo -e "${YELLOW}[!] Install ngrok manually from: https://ngrok.com/download${RESET}"
+            TUNNEL_URL="http://localhost:$PORT"
+            return
+        }
+    fi
 
     echo -e "${CYAN}[*] Checking ngrok authentication...${RESET}"
 
     # Check if ngrok is authenticated
-    if ! ngrok config check &>/dev/null 2>&1; then
+    if ! ngrok config check &>/dev/null 2>&1 || ! has_ngrok_authtoken; then
         echo -e "${RED}[✗] ngrok is NOT authenticated!${RESET}"
         echo ""
         echo -e "${YELLOW}╔══════════════════════════════════════════╗"
@@ -95,16 +243,21 @@ start_ngrok() {
         echo -e "To create public tunnels, ngrok needs a free authtoken:"
         echo -e "  1. ${CYAN}https://dashboard.ngrok.com/get-started/setup${RESET}"
         echo -e "  2. Copy your authtoken from the dashboard"
-        echo -e "  3. Run: ${CYAN}ngrok config add-authtoken YOUR_AUTHTOKEN${RESET}"
         echo ""
-        echo -e "${RED}[!] Without auth token, ngrok cannot create public URLs.${RESET}"
-        echo -e "${YELLOW}[!] Falling back to localhost URL...${RESET}"
-        echo ""
-        echo -e "${YELLOW}[!] Note: Camera & location will NOT work on mobile via localhost.${RESET}"
-        echo -e "${YELLOW}[!]       For mobile testing, you MUST authenticate ngrok first.${RESET}"
-        echo ""
-        TUNNEL_URL="http://localhost:$PORT"
-        return
+        read -rp "$(echo -e "${YELLOW}[?] Paste your ngrok authtoken (or press Enter to skip): ${RESET}")" ngrok_token
+        if [ -n "$ngrok_token" ] && ngrok config add-authtoken "$ngrok_token" &>/dev/null; then
+            echo -e "${GREEN}[✓] ngrok authtoken configured successfully!${RESET}"
+        else
+            [ -n "$ngrok_token" ] && echo -e "${RED}[✗] Failed to configure ngrok authtoken.${RESET}"
+            echo -e "${RED}[!] Without auth token, ngrok cannot create public URLs.${RESET}"
+            echo -e "${YELLOW}[!] Falling back to localhost URL...${RESET}"
+            echo ""
+            echo -e "${YELLOW}[!] Note: Camera & location will NOT work on mobile via localhost.${RESET}"
+            echo -e "${YELLOW}[!]       For mobile testing, you MUST authenticate ngrok first.${RESET}"
+            echo ""
+            TUNNEL_URL="http://localhost:$PORT"
+            return
+        fi
     fi
 
     echo -e "${GREEN}[✓] ngrok authenticated${RESET}"
@@ -150,13 +303,41 @@ except: print('')
 }
 
 start_cloudflared() {
-    command -v cloudflared &>/dev/null || { echo -e "${RED}[✗] cloudflared not found${RESET}"; TUNNEL_URL="http://localhost:$PORT"; return; }
-    echo -e "${CYAN}[*] Starting cloudflared...${RESET}"
-    cloudflared tunnel --url http://localhost:$PORT > /tmp/camsniper_cf.log 2>&1 &
-    sleep 6
-    TUNNEL_URL=$(grep -oP 'https://[a-z0-9\-]+\.trycloudflare\.com' /tmp/camsniper_cf.log | head -1)
-    [ -z "$TUNNEL_URL" ] && TUNNEL_URL="http://localhost:$PORT"
-    echo -e "${GREEN}[✓] Cloudflare: ${BOLD}$TUNNEL_URL${RESET}"
+    if ! command -v cloudflared &>/dev/null; then
+        install_cloudflared || {
+            echo -e "${YELLOW}[!] Install cloudflared manually from: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/${RESET}"
+            TUNNEL_URL="http://localhost:$PORT"
+            return
+        }
+    fi
+
+    pkill -f cloudflared 2>/dev/null; sleep 1
+    : > /tmp/camsniper_cf.log
+
+    echo -e "${CYAN}[*] Starting cloudflared tunnel on port $PORT...${RESET}"
+    cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" > /tmp/camsniper_cf.log 2>&1 &
+
+    TUNNEL_URL=""
+    for i in $(seq 1 15); do
+        sleep 1
+        TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/camsniper_cf.log 2>/dev/null | head -1)
+        if [ -n "$TUNNEL_URL" ]; then
+            break
+        fi
+        if [ $((i % 3)) -eq 0 ]; then
+            echo -e "${YELLOW}[!] Waiting for cloudflared tunnel... ($i/15)${RESET}"
+        fi
+    done
+
+    if [ -z "$TUNNEL_URL" ]; then
+        echo -e "${RED}[✗] cloudflared tunnel failed to start${RESET}"
+        echo -e "${YELLOW}[!] Recent log:${RESET}"
+        tail -5 /tmp/camsniper_cf.log 2>/dev/null
+        echo -e "${RED}[!] Falling back to localhost URL...${RESET}"
+        TUNNEL_URL="http://localhost:$PORT"
+    else
+        echo -e "${GREEN}[✓] Cloudflare: ${BOLD}$TUNNEL_URL${RESET}"
+    fi
 }
 
 select_tunnel() {

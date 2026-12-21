@@ -145,8 +145,8 @@ chmod +x camsniper.sh
 2. Select a phishing template (1-6)
 3. If you select **Festival**, enter a custom festival name (e.g., Diwali, Holi, Eid, Christmas)
 4. Select a tunnel method:
-   - **[1] Ngrok** (Recommended — provides HTTPS for camera/location access)
-   - **[2] Cloudflared** (Cloudflare tunnel)
+   - **[1] Ngrok** (Recommended — auto-installs ngrok & prompts for authtoken if needed, provides HTTPS for camera/location access)
+   - **[2] Cloudflared** (Cloudflare quick tunnel — auto-installs cloudflared if needed, no account required)
    - **[3] LAN only** (Local network only)
 5. Share the generated phishing URL with the authorized target
 6. Monitor captures in real-time via the dashboard or terminal monitor

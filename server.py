@@ -12,6 +12,7 @@ import math
 import os
 import sys
 import time
+from collections import deque
 from datetime import datetime, UTC
 from pathlib import Path
 
@@ -386,11 +387,13 @@ def serve_photo(filename: str):
 
 @app.route("/api/events")
 def get_events():
-    """Return all logged events as JSON."""
+    """Return logged events as JSON (supports ?limit=N for fast initial load)."""
+    limit = request.args.get("limit", default=0, type=int)
     events = []
     if CAPTURE_LOG.exists():
         with open(CAPTURE_LOG) as f:
-            for line in f:
+            lines = deque(f, maxlen=limit) if limit > 0 else f
+            for line in lines:
                 line = line.strip()
                 if line:
                     try:

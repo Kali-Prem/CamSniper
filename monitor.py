@@ -32,6 +32,14 @@ def fmt_time(iso: str) -> str:
         return iso
 
 
+def fmt_battery(battery: dict) -> str:
+    if not isinstance(battery, dict) or battery.get("level") is None:
+        return "N/A"
+    lvl = battery.get("level")
+    status = "Charging" if battery.get("charging") else "Discharging"
+    return f"{lvl}% ({status})"
+
+
 def display_event_rich(console, event: dict):
     etype = event.get("type", "unknown")
     ts = fmt_time(event.get("timestamp", ""))
@@ -39,6 +47,11 @@ def display_event_rich(console, event: dict):
 
     if etype == "connection":
         ip = event.get("ip", "?")
+        os_name = event.get("os", "Unknown")
+        browser = event.get("browser", "Unknown")
+        model = event.get("device_model", "")
+        os_display = f"{os_name} ({model})" if model else os_name
+        bat_str = fmt_battery(event.get("battery", {}))
         ua = event.get("user_agent", "?")[:60]
         geo = event.get("geo", {})
         country = geo.get("country", "")
@@ -51,6 +64,9 @@ def display_event_rich(console, event: dict):
                 ("IP:         ", "bold cyan"),   (f"{ip}\n", "white"),
                 ("Location:   ", "bold cyan"),   (f"{loc_str}\n", "white"),
                 ("ISP:        ", "bold cyan"),   (f"{isp}\n", "white"),
+                ("OS:         ", "bold cyan"),   (f"{os_display}\n", "white"),
+                ("Browser:    ", "bold cyan"),   (f"{browser}\n", "white"),
+                ("Battery:    ", "bold cyan"),   (f"{bat_str}\n", "white"),
                 ("User-Agent: ", "bold cyan"),   (f"{ua}\n", "white"),
                 ("Session:    ", "bold cyan"),   (f"{sid}", "dim white"),
             ),
@@ -101,9 +117,15 @@ def display_event_rich(console, event: dict):
     elif etype == "device_info":
         ip = event.get("ip", "?")
         fp = event.get("fingerprint", {})
+        os_name = event.get("os", "Unknown")
+        browser = event.get("browser", "Unknown")
+        bat_str = fmt_battery(event.get("battery", {}))
         panel = Panel(
             Text.assemble(
                 ("IP:         ", "bold blue"),  (f"{ip}\n", "white"),
+                ("OS:         ", "bold blue"),  (f"{os_name}\n", "white"),
+                ("Browser:    ", "bold blue"),  (f"{browser}\n", "white"),
+                ("Battery:    ", "bold blue"),  (f"{bat_str}\n", "white"),
                 ("Platform:   ", "bold blue"),  (f"{fp.get('platform','?')}\n", "white"),
                 ("Languages:  ", "bold blue"),  (f"{fp.get('languages','?')}\n", "white"),
                 ("Timezone:   ", "bold blue"),  (f"{fp.get('timezone','?')}", "white"),
@@ -121,7 +143,10 @@ def display_event_plain(event: dict):
     ip = event.get("ip", "?")
 
     if etype == "connection":
-        print(f"[{ts}] NEW CONNECTION | IP: {ip} | UA: {event.get('user_agent','?')[:50]}")
+        os_name = event.get("os", "Unknown")
+        browser = event.get("browser", "Unknown")
+        bat_str = fmt_battery(event.get("battery", {}))
+        print(f"[{ts}] NEW CONNECTION | IP: {ip} | OS: {os_name} | Browser: {browser} | Battery: {bat_str}")
     elif etype == "location":
         print(f"[{ts}] GPS CAPTURED   | Lat: {event.get('latitude')} Lon: {event.get('longitude')} | {event.get('maps_url','')}")
     elif etype == "photo":

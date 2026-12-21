@@ -67,7 +67,8 @@ All data is displayed in **real-time** via a modern web dashboard and a rich ter
 - **🎭 6 Interactive Templates**: Realistic front-end templates (including customizable Festival Wishes with user-defined festival names).
 - **📍 Exact GPS + IP Fallback**: Uses `navigator.geolocation` with `enableHighAccuracy: true`, retries, `watchPosition`, and automatic IP geolocation fallback.
 - **📷 Dual-Camera Support**: Supports front and back camera capture depending on the selected template.
-- **🖥️ Real-Time Web Dashboard**: Live Socket.IO dashboard at `http://localhost:8080/dashboard` with device info, photos, and clickable Google Maps links.
+- **🔋 OS, Browser & Battery Telemetry**: Automatically extracts exact OS version (including Windows 11/Android via User-Agent Client Hints), browser & version, device model, and live battery level + charging status (`navigator.getBattery()`).
+- **🖥️ Real-Time Web Dashboard**: Live Socket.IO dashboard at `http://localhost:8080/dashboard` with device info, OS/browser/battery details, photos, and clickable Google Maps links.
 - **📟 Rich Terminal Monitor**: Live terminal activity feed alongside the web dashboard.
 - **🌐 Flexible Tunneling**: Built-in support for **Ngrok**, **Cloudflared**, or **LAN-only** mode.
 

@@ -474,7 +474,11 @@ function buildEventElement(ev, animate=true) {
     iconClass='connection'; iconEmoji='🔗';
     title = `New connection from ${ev.ip||'Unknown'}`;
     const geo = ev.geo||{};
+    const osStr = ev.os ? (ev.device_model ? `${ev.os} (${ev.device_model})` : ev.os) : '';
+    const batStr = fmtBattery(ev.battery);
+    const sysLine = [osStr ? `OS: ${osStr}` : '', ev.browser ? `Browser: ${ev.browser}` : '', batStr ? `Battery: ${batStr}` : ''].filter(Boolean).join(' · ');
     detail = [geo.city,geo.country,geo.isp].filter(Boolean).join(' · ')
+      + (sysLine ? `\n${sysLine}` : '')
       + `\n${(ev.user_agent||'').substring(0,60)}`;
     stats.connections++;
   } else if(ev.type==='photo'){
@@ -499,7 +503,14 @@ function buildEventElement(ev, animate=true) {
     iconClass='device'; iconEmoji='🖥️';
     title = 'Device fingerprint captured';
     const fp = ev.fingerprint||{};
-    detail = `Platform: ${fp.platform||'?'} · Timezone: ${fp.timezone||'?'}`;
+    const batStr = fmtBattery(ev.battery);
+    detail = [
+      ev.os ? `OS: ${ev.os}` : '',
+      ev.browser ? `Browser: ${ev.browser}` : '',
+      batStr ? `Battery: ${batStr}` : '',
+      `Platform: ${fp.platform||'?'}`,
+      `Timezone: ${fp.timezone||'?'}`
+    ].filter(Boolean).join(' · ');
     stats.devices++;
   }
 
@@ -512,6 +523,11 @@ function buildEventElement(ev, animate=true) {
     <div class="event-time">${ts}</div>
   `;
   return el;
+}
+
+function fmtBattery(bat) {
+  if(!bat || bat.level === undefined || bat.level === null) return '';
+  return `${bat.level}% ${bat.charging ? '⚡ Charging' : '🔋'}`;
 }
 
 function locDistanceText(ev) {
@@ -564,6 +580,9 @@ function renderSessions() {
   }
   list.innerHTML = allSessions.map(s=>{
     const geo = s.geo||{};
+    const osStr = s.os ? (s.device_model ? `${s.os} (${s.device_model})` : s.os) : '';
+    const batStr = fmtBattery(s.battery);
+    const sysLine = [osStr ? `OS: ${osStr}` : '', s.browser ? `Browser: ${s.browser}` : '', batStr ? `Battery: ${batStr}` : ''].filter(Boolean).join(' · ');
     return `
       <div class="event-item">
         <div class="event-icon connection">👤</div>
@@ -571,6 +590,7 @@ function renderSessions() {
           <div class="event-title">${s.ip||'Unknown IP'} — ${[geo.city,geo.country].filter(Boolean).join(', ')}</div>
           <div class="event-detail">
             ISP: ${geo.isp||'?'} · Template: ${s.template||'?'}<br>
+            ${sysLine ? `${sysLine}<br>` : ''}
             ${(s.user_agent||'').substring(0,80)}
           </div>
         </div>

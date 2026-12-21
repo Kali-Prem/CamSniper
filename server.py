@@ -10,6 +10,7 @@ import base64
 import json
 import math
 import os
+import re
 import sys
 import time
 from collections import deque
@@ -64,6 +65,91 @@ def get_ip(req) -> str:
         if val:
             return val.split(",")[0].strip()
     return req.remote_addr or "Unknown"
+
+
+def parse_user_agent(ua: str, hints: dict | None = None, platform: str = "") -> dict:
+    """Extract OS, browser, and device model from User-Agent and UA Client Hints."""
+    ua = ua or ""
+    hints = hints if isinstance(hints, dict) else {}
+    os_name = "Unknown"
+    browser = "Unknown"
+    model = hints.get("model", "") or ""
+
+    # ── OS detection (prefer UA-CH when available) ─────────────────────────
+    hint_plat = hints.get("platform", "")
+    plat_ver = hints.get("platformVersion", "")
+    if hint_plat == "Windows" and plat_ver:
+        try:
+            major = int(str(plat_ver).split(".")[0])
+            os_name = "Windows 11" if major >= 13 else "Windows 10"
+        except ValueError:
+            os_name = "Windows"
+    elif hint_plat == "Android" and plat_ver:
+        os_name = f"Android {plat_ver}"
+    elif hint_plat == "macOS" and plat_ver:
+        os_name = f"macOS {plat_ver}"
+    elif hint_plat:
+        os_name = f"{hint_plat} {plat_ver}".strip()
+
+    if os_name == "Unknown":
+        if m := re.search(r"Android\s+([\d.]+)", ua):
+            os_name = f"Android {m.group(1)}"
+        elif m := re.search(r"(iPhone|iPad|iPod).*?OS\s+([\d_]+)", ua):
+            label = "iPadOS" if m.group(1) == "iPad" else "iOS"
+            os_name = f"{label} {m.group(2).replace('_', '.')}"
+        elif m := re.search(r"Mac OS X\s+([\d_]+)", ua):
+            os_name = f"macOS {m.group(1).replace('_', '.')}"
+        elif "Windows NT 10.0" in ua:
+            os_name = "Windows 10/11"
+        elif "Windows NT 6.3" in ua:
+            os_name = "Windows 8.1"
+        elif "Windows NT 6.2" in ua:
+            os_name = "Windows 8"
+        elif "Windows NT 6.1" in ua:
+            os_name = "Windows 7"
+        elif "CrOS" in ua:
+            os_name = "ChromeOS"
+        elif "Ubuntu" in ua:
+            os_name = "Ubuntu Linux"
+        elif "Linux" in ua or "Linux" in platform:
+            os_name = "Linux"
+
+    # Extract Android device model from UA if not provided by UA-CH
+    if not model and "Android" in ua:
+        if m := re.search(r"Android\s+[\d.]+;\s*([^;)]+?)(?:\s+Build/|\))", ua):
+            cand = m.group(1).strip()
+            if cand and cand.upper() != "K":
+                model = cand
+
+    # ── Browser detection (prefer UA-CH fullVersionList/brands) ────────────
+    brand_list = hints.get("fullVersionList") or hints.get("brands") or []
+    preferred_brands = ("Google Chrome", "Microsoft Edge", "Brave", "Opera", "Samsung Internet")
+    for target in preferred_brands:
+        for item in brand_list:
+            if isinstance(item, dict) and item.get("brand") == target:
+                ver = item.get("version", "")
+                short_name = target.replace("Google ", "").replace("Microsoft ", "")
+                browser = f"{short_name} {ver}".strip()
+                break
+        if browser != "Unknown":
+            break
+
+    if browser == "Unknown":
+        patterns = [
+            (r"Edg(?:A|iOS)?/([\d.]+)", "Edge"),
+            (r"(?:OPR|Opera)/([\d.]+)", "Opera"),
+            (r"SamsungBrowser/([\d.]+)", "Samsung Internet"),
+            (r"(?:Firefox|FxiOS)/([\d.]+)", "Firefox"),
+            (r"(?:Chrome|CriOS)/([\d.]+)", "Chrome"),
+            (r"Version/([\d.]+).*?Safari/", "Safari"),
+            (r"Safari/([\d.]+)", "Safari"),
+        ]
+        for pat, name in patterns:
+            if m := re.search(pat, ua):
+                browser = f"{name} {m.group(1)}"
+                break
+
+    return {"os": os_name, "browser": browser, "model": model}
 
 
 def geolocate_ip(ip: str) -> dict:
@@ -178,11 +264,16 @@ def beacon():
     ip = get_ip(request)
     session_id = f"{int(time.time())}_{ip.replace('.', '_')}"
     geo = geolocate_ip(ip)
+    user_agent = request.headers.get("User-Agent", "Unknown")
+    parsed_ua = parse_user_agent(user_agent, payload.get("ua_hints"), payload.get("platform", ""))
 
     data = {
         "session_id": session_id,
         "ip": ip,
         "user_agent": request.headers.get("User-Agent", "Unknown"),
+        "os": parsed_ua["os"],
+        "browser": parsed_ua["browser"],
+        "device_model": parsed_ua["model"],
         "referrer": request.headers.get("Referer", ""),
         "template": payload.get("template", DEFAULT_TEMPLATE),
         "screen": payload.get("screen", {}),
@@ -360,14 +451,38 @@ def capture_device():
 
     ip = get_ip(request)
     session_id = payload.get("session", f"dev_{int(time.time())}")
+    user_agent = request.headers.get("User-Agent", "Unknown")
+    parsed_ua = parse_user_agent(user_agent, payload.get("ua_hints"))
+    battery = payload.get("battery", {})
 
     data = {
         "session_id": session_id,
         "ip": ip,
+        "os": parsed_ua["os"],
+        "browser": parsed_ua["browser"],
+        "device_model": parsed_ua["model"],
+        "battery": battery,
         "fingerprint": payload.get("fingerprint", {}),
         "media_devices": payload.get("mediaDevices", []),
         "permissions": payload.get("permissions", {}),
     }
+
+    # Backfill session JSON if beacon ran before battery/UA-CH finished
+    session_file = DATA_DIR / f"{session_id}.json"
+    if session_file.exists():
+        try:
+            sess = json.loads(session_file.read_text())
+            if battery and not sess.get("battery"):
+                sess["battery"] = battery
+            if parsed_ua["os"] != "Unknown":
+                sess["os"] = parsed_ua["os"]
+            if parsed_ua["browser"] != "Unknown":
+                sess["browser"] = parsed_ua["browser"]
+            if parsed_ua["model"] and not sess.get("device_model"):
+                sess["device_model"] = parsed_ua["model"]
+            session_file.write_text(json.dumps(sess, indent=2))
+        except Exception:
+            pass
 
     log_event("device_info", data)
     return jsonify({"status": "ok"})

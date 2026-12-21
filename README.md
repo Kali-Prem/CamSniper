@@ -1,6 +1,8 @@
 <div align="center">
 
-# 📷 CamSniper v1.0
+<img src="Images/camsniper-logo.png" alt="CamSniper Logo" width="680" />
+
+# CamSniper v1.0
 
 **Advanced Webcam & Location Capture Tool for Red Teams**
 
